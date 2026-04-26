@@ -13,18 +13,8 @@ Transform your Nintendo Pokeball Plus into a functional Bluetooth mouse! This pr
 ## How It Works
 
 This driver decodes the Bluetooth Low Energy data packets from the Pokeball Plus:
-- **X-axis**: Digital control (left/center/right) from low nibble bit patterns in byte[3]
-- **Y-axis**: Analog control with variable speed from byte[4]
+- **Analog Stick**: Analog control with variable speed
 - **Buttons**: Top button for left click, stick press for right click
-
-### The Discovery
-
-The X-axis encoding was discovered through careful analysis of the BLE data. The Pokeball Plus uses a clever bit pattern in the low nibble of byte[3]:
-- `001X` (binary) = LEFT
-- `01XX` (binary) = CENTER  
-- `1XXX` (binary) = RIGHT
-
-This digital encoding provides three discrete horizontal positions, while the Y-axis provides smooth analog vertical movement.
 
 ## Requirements
 

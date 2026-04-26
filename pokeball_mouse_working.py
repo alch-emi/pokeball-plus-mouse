@@ -24,6 +24,13 @@ import time
 MAC_ADDRESS = "58:2F:40:8D:50:71"  # <-- CHANGE THIS TO YOUR POKEBALL'S MAC
 INPUT_UUID = "6675e16c-f36d-4567-bb55-6b51e27a23e6"
 
+def get_x_raw(data):
+    # Bits are layed out as follows:
+    # LLLL XXXX XXXX UUUU
+    # Where LLLL represents the low bits, and UUUU represents the high bits
+    # XXXX indicates bytes which are irrelevant here
+    return (data[2] >> 4) | (data[3] << 4) & 0xF0
+
 class PokeballMouseWorking:
     def __init__(self):
         self.client = None
@@ -33,9 +40,13 @@ class PokeballMouseWorking:
         # Y-axis calibration (byte 4)
         self.y_center = 118  # Will be calibrated
         self.y_deadzone = 15
-        
+
+        # X-axis calibration
+        self.x_center = 118  # Will be calibrated
+        self.x_deadzone = 15
+
         # Mouse movement speeds
-        self.x_speed = 20  # Fixed speed for digital X-axis (doubled again for better balance)
+        self.x_sensitivity = 0.4  # Analog sensitivity for X-axis
         self.y_sensitivity = 0.4  # Analog sensitivity for Y-axis (reduced by 20%)
         
         # Create virtual mouse
@@ -52,25 +63,7 @@ class PokeballMouseWorking:
         await self.client.connect()
         print("Connected!")
         await self.client.start_notify(INPUT_UUID, self.notification_handler)
-    
-    def get_x_direction(self, nibble_value):
-        """Determine X direction from low nibble pattern"""
-        if nibble_value in [2, 3]:  # Binary 001X
-            # LEFT
-            return "LEFT", -self.x_speed
-        elif nibble_value in range(4, 8):  # Binary 01XX (4-7)
-            # CENTER
-            return "CENTER", 0
-        elif nibble_value >= 8:  # Binary 1XXX (8-15)
-            # RIGHT
-            return "RIGHT", self.x_speed
-        else:
-            # Edge cases: 0, 1 - treat as left or center
-            if nibble_value < 2:
-                return "LEFT", -self.x_speed
-            else:
-                return "CENTER", 0
-    
+
     def notification_handler(self, sender, data):
         self.counter += 1
         
@@ -83,9 +76,10 @@ class PokeballMouseWorking:
             buttons = data[1]
             
             # Extract X-axis from low nibble of byte[3]
-            x_nibble = data[3] & 0x0F  # Get low nibble (0-15)
-            x_direction, x_move = self.get_x_direction(x_nibble)
-            
+            x_raw = get_x_raw(data)
+            x_offset = x_raw - self.x_center
+            x_move = 0 if abs(x_offset) < self.x_deadzone else int(self.x_sensitivity * x_offset)
+
             # Extract Y-axis from byte[4]
             y_raw = data[4]
             
@@ -102,11 +96,11 @@ class PokeballMouseWorking:
                 if y_move != 0:
                     self.device.write(ecodes.EV_REL, ecodes.REL_Y, y_move)
                 self.device.syn()
-                
+
                 # Debug output
                 if self.counter % 30 == 0:
-                    print(f"X: {x_direction:6s} (nibble={x_nibble:2d}, bin={x_nibble:04b}) | Y: {y_raw:3d} (offset={y_offset:+3d})")
-            
+                    print(f"X: {x_raw:3d} (offset={x_offset:+3d}) | Y: {y_raw:3d} (offset={y_offset:+3d})")
+
             # Handle button presses
             if buttons != self.last_button_state:
                 # Button B (top) = Left click (more ergonomic for selection)
@@ -125,10 +119,10 @@ class PokeballMouseWorking:
                 
                 self.device.syn()
                 self.last_button_state = buttons
-    
-    async def calibrate_y_axis(self):
-        """Quick calibration for Y-axis center"""
-        print("\nCalibrating Y-axis...")
+
+    async def calibrate_axes(self):
+        """Quick calibration for analog stick center"""
+        print("\nCalibrating analog stick...")
         print("Keep joystick centered for 2 seconds")
         
         y_samples = []
@@ -137,40 +131,29 @@ class PokeballMouseWorking:
         def cal_handler(sender, data):
             if len(data) >= 5:
                 y_samples.append(data[4])
-                x_samples.append(data[3] & 0x0F)
-        
+                x_samples.append(get_x_raw(data))
+
         await self.client.start_notify(INPUT_UUID, cal_handler)
         await asyncio.sleep(2)
         await self.client.stop_notify(INPUT_UUID)
         
         if y_samples:
+            self.x_center = sum(x_samples) // len(x_samples)
             self.y_center = sum(y_samples) // len(y_samples)
-            print(f"Y-axis calibrated: center = {self.y_center}")
-            
-        if x_samples:
-            x_common = max(set(x_samples), key=x_samples.count)
-            print(f"X-axis at rest: most common nibble = {x_common} ({x_common:04b})")
-            # Determine rest position
-            direction, _ = self.get_x_direction(x_common)
-            print(f"  Position: {direction}")
-        
+            print(f"Analog stick calibrated: center = ({self.x_center}, {self.y_center})")
+
         # Restart normal notifications
         await self.client.start_notify(INPUT_UUID, self.notification_handler)
     
     async def run(self):
         try:
             await self.connect()
-            await self.calibrate_y_axis()
-            
+            await self.calibrate_axes()
+
             print("\n" + "="*50)
             print("POKEBALL MOUSE - FULLY WORKING")
             print("="*50)
-            print("X-axis detection (low nibble of byte[3]):")
-            print("  001X (2-3)  = LEFT")
-            print("  01XX (4-7)  = CENTER")
-            print("  1XXX (8-15) = RIGHT")
-            print("")
-            print("Y-axis: Analog with calibration")
+            print("X-axis / Y-axis: Analog with calibration")
             print("Controls:")
             print("  B button (top): Left click (primary)")
             print("  A button (stick): Right click (secondary)")
